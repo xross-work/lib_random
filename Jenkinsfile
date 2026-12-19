@@ -85,7 +85,11 @@ pipeline {
                                         }
                                     }
                                 }
-                                junit "${REPO_NAME}/tests/**/pytest_*.xml"
+                            }
+                            post {
+                                always {
+                                    junit "${REPO_NAME}/tests/**/pytest_*.xml"
+                                }
                             }
                         }
 
@@ -140,11 +144,20 @@ pipeline {
                                         createVenv(reqFile: "requirements.txt")
                                         withVenv {
                                             xcoreBuild(archiveBins: false)
-                                            sh "pytest -k _hw  -vv -s test_hw.py --junitxml=pytest_result.xml"
+                                            // withXTAG needs xtagctl, which is internal to XMOS, so it
+                                            // is not in the public tests/requirements.txt
+                                            sh "pip install git+ssh://git@github0.xmos.com/xmos-int/xtagctl.git@v3.0.0"
+                                            withXTAG(["XCORE-AI-EXPLORER"]) { xtagIds ->
+                                                sh "pytest -k _hw -vv -s test_hw.py --adapter-id ${xtagIds[0]} --junitxml=pytest_result.xml"
+                                            }
                                         }
                                     }
                                 }
-                                junit "${REPO_NAME}/tests/**/pytest_*.xml"
+                            }
+                            post {
+                                always {
+                                    junit "${REPO_NAME}/tests/**/pytest_*.xml"
+                                }
                             }
                         }
 
