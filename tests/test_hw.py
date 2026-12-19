@@ -58,10 +58,22 @@ def analyse(outfile):
     """Run the SP 800-90B IID assessment on the bits; return its output."""
     if not ANALYSER.exists():
         pytest.fail(f"Cannot find {ANALYSER}; build it with make in {ANALYSER_DIR}")
-    env = dict(os.environ)
-    env["LD_LIBRARY_PATH"] = os.pathsep.join(filter(None, [str(ANALYSER_DIR),
-                                                           env.get("LD_LIBRARY_PATH")]))
-    result = subprocess.run([str(ANALYSER), str(outfile)], cwd=ANALYSER_DIR, env=env,
+    image = os.environ.get("LIB_RANDOM_ANALYSER_IMAGE")
+    if image:
+        # Jenkins builds the analyser in Docker; its runtime may differ from the host's.
+        command = [
+            "docker", "run", "--rm", "--user", f"{os.getuid()}:{os.getgid()}",
+            "--volume", f"{ANALYSER_DIR}:/analyser:ro",
+            "--volume", f"{outfile.resolve()}:/input.bin:ro",
+            "--workdir", "/analyser", image, "./ea_iid", "/input.bin",
+        ]
+        env = None
+    else:
+        command = [str(ANALYSER), str(outfile)]
+        env = dict(os.environ)
+        env["LD_LIBRARY_PATH"] = os.pathsep.join(filter(None, [str(ANALYSER_DIR),
+                                                                env.get("LD_LIBRARY_PATH")]))
+    result = subprocess.run(command, cwd=ANALYSER_DIR, env=env,
                             capture_output=True, text=True, timeout=1800, check=True)
     print(result.stdout)
     return result.stdout

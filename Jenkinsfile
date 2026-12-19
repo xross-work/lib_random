@@ -123,53 +123,26 @@ pipeline {
                             }
                         }
                         stage('Build Analysis SW') {
-                            agent {
-                                dockerfile {
-                                    filename "${REPO_NAME}/Dockerfile"
-                                    reuseNode true
-                                }
-                            }
                             steps {
-                                dir("${REPO_NAME}/submodules/SP800-90B_EntropyAssessment/cpp") {
-                                    sh '''
-                                        set -eu
-                                        make iid
-                                        dependencies=$(ldd ./ea_iid)
-                                        # test_hw.py adds this directory to the analyser's library path.
-                                        # Keep glibc and its loader from the hardware runner.
-                                        printf '%s\\n' "$dependencies" |
-                                            while read -r soname arrow path rest; do
-                                                [ "$arrow" = '=>' ] || continue
-                                                case "$path" in
-                                                    /*) ;;
-                                                    *) echo "Cannot resolve $soname in the build image" >&2; exit 1 ;;
-                                                esac
-                                                case "$soname" in
-                                                    libc.so.*|libm.so.*|libmvec.so.*|libpthread.so.*|libdl.so.*|librt.so.*)
-                                                        continue ;;
-                                                esac
-                                                cp --remove-destination -L -- "$path" "$soname"
-                                            done
-                                    '''
+                                dir(REPO_NAME) {
+                                    script {
+                                        // Run the analyser with this same runtime; XTAG stays on the host.
+                                        env.LIB_RANDOM_ANALYSER_IMAGE = sh(
+                                            script: 'docker build --quiet .',
+                                            returnStdout: true
+                                        ).trim()
+                                        docker.image(env.LIB_RANDOM_ANALYSER_IMAGE).inside {
+                                            dir('submodules/SP800-90B_EntropyAssessment/cpp') {
+                                                sh 'make iid'
+                                            }
+                                        }
+                                    }
                                 }
                             }
                         }
 
                         stage('Verif HW random') {
                             steps {
-                                dir("${REPO_NAME}/submodules/SP800-90B_EntropyAssessment/cpp") {
-                                    sh '''
-                                        set -eu
-                                        export LD_LIBRARY_PATH="$PWD${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
-                                        ldd_status=0
-                                        dependencies=$(ldd -r ./ea_iid 2>&1) || ldd_status=$?
-                                        printf '%s\\n' "$dependencies"
-                                        if [ "$ldd_status" -ne 0 ] ||
-                                            printf '%s\\n' "$dependencies" | grep -Eq 'not found|undefined symbol'; then
-                                            exit 1
-                                        fi
-                                    '''
-                                }
                                 dir("${REPO_NAME}/tests") {
                                     withTools(params.TOOLS_VERSION) {
                                         createVenv(reqFile: "requirements.txt")
