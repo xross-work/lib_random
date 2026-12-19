@@ -85,7 +85,11 @@ pipeline {
                                         }
                                     }
                                 }
-                                junit "${REPO_NAME}/tests/**/pytest_*.xml"
+                            }
+                            post {
+                                always {
+                                    junit "${REPO_NAME}/tests/**/pytest_*.xml"
+                                }
                             }
                         }
 
@@ -140,11 +144,17 @@ pipeline {
                                         createVenv(reqFile: "requirements.txt")
                                         withVenv {
                                             xcoreBuild(archiveBins: false)
-                                            sh "pytest -k _hw  -vv -s test_hw.py --junitxml=pytest_result.xml"
+                                            withXTAG(["XCORE-AI-EXPLORER"]) { xtagIds ->
+                                                sh "pytest -k _hw -vv -s test_hw.py --adapter-id ${xtagIds[0]} --junitxml=pytest_result.xml"
+                                            }
                                         }
                                     }
                                 }
-                                junit "${REPO_NAME}/tests/**/pytest_*.xml"
+                            }
+                            post {
+                                always {
+                                    junit "${REPO_NAME}/tests/**/pytest_*.xml"
+                                }
                             }
                         }
 

@@ -25,7 +25,7 @@ int main(int argc, char *argv[]) {
         do {
             int bit = random_ro_get_bit();
             if (bit >= 0) {
-                bits |= bit << j;
+                bits |= (unsigned)bit << j;
                 j++;
             }
         } while (j != 32);

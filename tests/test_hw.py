@@ -1,38 +1,72 @@
 # Copyright 2025-2026 XMOS LIMITED.
 # This Software is subject to the terms of the XMOS Public Licence: Version 1.
+"""
+Ring oscillator entropy test on hardware.
+
+test_ro collects 1,000,000 bits from random_ro_get_bit() on the board and
+writes them to a file, one bit per byte. The NIST SP 800-90B entropy
+assessment tool (submodules/SP800-90B_EntropyAssessment, built in cpp/)
+then checks that the bits behave as independent and identically
+distributed, and estimates their min-entropy.
+
+    pytest test_hw.py --adapter-id <xTAG adapter ID>
+"""
+
+import os
 import re
-import pytest
-from pathlib import Path
-from filelock import FileLock
 import subprocess
-import shutil
-import sys
+from pathlib import Path
 
-"""
-This test runs the hardware tests - none at present. Placeholder.
-"""
+import pytest
+from filelock import FileLock
 
-def test_ro(request):
-    test_name = "test_ro"
+import Pyxrun
 
-    cwd = Path(request.fspath).parent
-    binary = Path(f'{cwd}/{test_name}/bin/{test_name}.xe')
-    outfile= Path(f'{cwd}/{test_name}/bin/out.bin')
+TESTS_DIR = Path(__file__).resolve().parent
+ANALYSER_DIR = TESTS_DIR.parent / "submodules" / "SP800-90B_EntropyAssessment" / "cpp"
+ANALYSER = ANALYSER_DIR / "ea_iid"
 
-    assert Path(binary).exists(), f"Cannot find {binary}"
+# Minimum min-entropy per bit (H_original, the SP 800-90B most common value
+# estimate). Chosen from measurements on XK-EVK-XU316; see the test's commit.
+MIN_ENTROPY_PER_BIT = 0.99
 
-    # Ensure we don't spin up two HW instances at the same time
-    with FileLock("xrun.lock"):
-        run_cmd = f'xrun --id 0 --io --args {binary} {outfile}'
-        print("Running cmd: ", run_cmd)
-        stdout = subprocess.check_output(run_cmd, shell = True)
 
-    run_cmd = f'LD_LIBRARY_PATH=../submodules/SP800-90B_EntropyAssessment/cpp:$LD_LIBRARY_PATH  ../submodules/SP800-90B_EntropyAssessment/cpp/ea_iid {outfile}'
-    test_output = subprocess.check_output(run_cmd, shell = True)
-    print(test_output)
+def collect_bits(adapter_id, outfile):
+    """Run test_ro on the board, writing the bits to outfile."""
+    xe = TESTS_DIR / "test_ro" / "bin" / "test_ro.xe"
+    assert xe.exists(), f"Cannot find {xe}; build the tests first"
+    with FileLock(TESTS_DIR / "xrun.lock"):
+        assert Pyxrun.run(xe, adapter_id=adapter_id, appargs=[str(outfile)], timeout=600), \
+            "test_ro failed on the board"
+    assert outfile.exists() and outfile.stat().st_size == 1000000, f"{outfile} incomplete"
 
-    assert(b'Warning' not in test_output)
-    assert(b'Passed chi square tests' in test_output)
-    assert(b'Passed length of longest repeated substring test' in test_output)
-    assert(b'Passed IID permutation tests' in test_output)
-    
+
+def analyse(outfile):
+    """Run the SP 800-90B IID assessment on the bits; return its output."""
+    if not ANALYSER.exists():
+        pytest.fail(f"Cannot find {ANALYSER}; build it with make in {ANALYSER_DIR}")
+    env = dict(os.environ)
+    env["LD_LIBRARY_PATH"] = os.pathsep.join(filter(None, [str(ANALYSER_DIR),
+                                                           env.get("LD_LIBRARY_PATH")]))
+    result = subprocess.run([str(ANALYSER), str(outfile)], cwd=ANALYSER_DIR, env=env,
+                            capture_output=True, text=True, timeout=1800, check=True)
+    print(result.stdout)
+    return result.stdout
+
+
+def test_ro_entropy_hw(adapter_id, tmp_path):
+    outfile = tmp_path / "ro_bits.bin"
+    collect_bits(adapter_id, outfile)
+    output = analyse(outfile)
+
+    assert "Warning" not in output
+    assert "Passed chi square tests" in output
+    assert "Passed length of longest repeated substring test" in output
+    assert "Passed IID permutation tests" in output
+
+    # The IID tests compare against the observed symbol probabilities, so a
+    # biased source can pass them: check the entropy estimate too
+    match = re.search(r"^H_original: ([0-9.]+)$", output, re.M)
+    assert match, "No H_original in the assessment"
+    assert float(match.group(1)) >= MIN_ENTROPY_PER_BIT, \
+        f"Min-entropy {match.group(1)} bits per bit is below {MIN_ENTROPY_PER_BIT}"
