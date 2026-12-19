@@ -27,8 +27,12 @@ ANALYSER_DIR = TESTS_DIR.parent / "submodules" / "SP800-90B_EntropyAssessment" /
 ANALYSER = ANALYSER_DIR / "ea_iid"
 
 # Minimum min-entropy per bit (H_original, the SP 800-90B most common value
-# estimate). Chosen from measurements on XK-EVK-XU316; see the test's commit.
-MIN_ENTROPY_PER_BIT = 0.99
+# estimate). 0.95 fails a source whose more common bit value occurs more
+# than about 51.7% of the time; an unbiased source gives about 0.996 with
+# 1,000,000 samples. It guards against a broken or badly biased source; it
+# is not a full-entropy claim. Not yet measured on hardware: tighten it once
+# the measured values are known.
+MIN_ENTROPY_PER_BIT = 0.95
 
 
 def collect_bits(adapter_id, outfile):
@@ -68,5 +72,6 @@ def test_ro_entropy_hw(adapter_id, tmp_path):
     # biased source can pass them: check the entropy estimate too
     match = re.search(r"^H_original: ([0-9.]+)$", output, re.M)
     assert match, "No H_original in the assessment"
+    print(f"Min-entropy: {match.group(1)} bits per bit (minimum {MIN_ENTROPY_PER_BIT})")
     assert float(match.group(1)) >= MIN_ENTROPY_PER_BIT, \
         f"Min-entropy {match.group(1)} bits per bit is below {MIN_ENTROPY_PER_BIT}"
